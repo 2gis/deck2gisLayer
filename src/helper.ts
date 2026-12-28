@@ -33,7 +33,8 @@ export function initDeck(
   deckProps?: DeckRenderProps,
 ): Deck {
   const deck = new Deck(initDeck2gisProps(map, deckProps));
-  console.info("Deck2GisLayers v3.0.19");
+  console.info("Deck2GisLayers v3.0.20");
+  wrapAnimationLoopRender(deck, map);
   // Initialize WebGL state stores and set the initial state to deck's store
   // Должно вызываться сразу после создания deck, до любых операций с WebGL, чтобы гарантировать правильное состояние при первом рендере
   const stateStore = initWebglStateStores(map);
@@ -70,6 +71,37 @@ export function initDeck(
   deck.glStateStore.useMapglWebglState();
 
   return deck as Deck;
+}
+
+/**
+ * MapGL may leave UNPACK_FLIP_Y_WEBGL / UNPACK_PREMULTIPLY_ALPHA_WEBGL enabled
+ * on the shared WebGL context. Deck's animation loop runs its own frames outside
+ * of Deck2gisLayer.render() (where useDeckWebglState() resets these flags) and
+ * during those frames triggers layer updates that upload textures — e.g. the
+ * TextLayer font atlas. If the flags are true at upload time the atlas texture
+ * ends up flipped/premultiplied, glyph coordinates point to empty rows and the
+ * labels disappear. Reset both flags before every deck animation loop frame.
+ * @hidden
+ * @internal
+ */
+function wrapAnimationLoopRender(deck: Deck, map: Map): void {
+  const animationLoop = (deck as any).animationLoop;
+  if (
+    !animationLoop?.props ||
+    typeof animationLoop.props.onRender !== "function"
+  ) {
+    return;
+  }
+
+  const originalOnRender = animationLoop.props.onRender;
+  animationLoop.props.onRender = (...args: any[]) => {
+    const gl = map.getWebGLContext();
+    if (gl) {
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    }
+    return originalOnRender(...args);
+  };
 }
 
 /**
